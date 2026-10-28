@@ -505,3 +505,56 @@ def test_set_autoadd(client):
     )
     assert resp.status_code == 200
     assert json.loads(resp.data).get("autoadddiffplan") == True
+
+
+def _add_test_collection_task(client):
+    """Add a TestCollection (a task with a DATA_MODEL), returns its queue id."""
+    tasks = json.loads(client.get("/mxcube/api/v0.1/queue/available_tasks").data)
+    task = _new_dc_task("1:05", "Sample-1-05/")
+    task["type"] = "test_collection"
+    task["parameters"] = {
+        **tasks["test_collection"]["acq_parameters"],
+        **task["parameters"],
+        "exp_time": 0.001,
+        "type": "test_collection",
+        "label": "TestCollection",
+        "beam_size": "",
+    }
+    return mxcube.queue.add_task("1:05", task)
+
+
+def _queued_task(client, task_id):
+    queue = json.loads(client.get("/mxcube/api/v0.1/queue/").data)
+    return next(t for t in queue["1:05"]["tasks"] if t["queueID"] == task_id)
+
+
+def test_generic_task_shows_its_own_parameters(client):
+    """A task with a DATA_MODEL is listed with its own type, label and values."""
+    task_id = _add_test_collection_task(client)
+    task = _queued_task(client, task_id)
+    model, _ = HWR.beamline.queue_manager.get_entry(task_id)
+
+    pt = model.acquisitions[0].path_template
+    params = task["parameters"]
+    assert (task["type"], task["label"]) == ("test_collection", "TestCollection")
+    assert (params["exp_time"], params["num_images"]) == (0.001, 3)
+    assert (params["prefix"], params["run_number"]) == (pt.get_prefix(), pt.run_number)
+    assert "#" in params["fileName"]
+
+
+def test_generic_task_update(client):
+    """Editing a task with a DATA_MODEL updates its parameters."""
+    task_id = _add_test_collection_task(client)
+    task = _queued_task(client, task_id)
+    task["parameters"]["exp_time"] = 0.2
+
+    resp = client.post(
+        f"/mxcube/api/v0.1/queue/{task['sampleQueueID']}/{task_id}",
+        data=json.dumps(task),
+        content_type="application/json",
+    )
+    model, _ = HWR.beamline.queue_manager.get_entry(task_id)
+
+    assert resp.status_code == 200
+    assert json.loads(resp.data)["parameters"]["exp_time"] == 0.2
+    assert model.task_data.user_collection_parameters.exp_time == 0.2
