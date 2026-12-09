@@ -1,12 +1,15 @@
 import { createSelector } from '@reduxjs/toolkit';
 
+import { TASK_UNCOLLECTED } from '../../constants';
 import { type RootState } from '../../ts-store';
 import { type GridRaster, gridRaster, gridSize } from '../Plot/gridRaster';
 import { collectionKey } from './collection';
 
 /**
  * Rasters of the 2D sources published by queued tasks on a grid, by grid
- * (shape) id, updated with the latest data.
+ * (shape) id, updated with the latest data. A grid collected several times
+ * shows its latest collection (last in the queue). Tasks not collected yet
+ * are ignored, so they never show an older source with the same key.
  */
 export const selectGridRasters = createSelector(
   [
@@ -14,26 +17,36 @@ export const selectGridRasters = createSelector(
     (state: RootState) => state.sampleGrid.sampleList,
   ],
   ({ sources, data, runs }, sampleList): Record<string, GridRaster> => {
-    const gridByCollection = new Map<string, string>();
+    const taskByCollection = new Map<string, { grid: string; order: number }>();
     Object.values(sampleList).forEach(({ tasks }) => {
-      tasks.forEach(({ parameters: { shape, path, prefix, run_number } }) => {
-        if (typeof shape === 'string' && typeof path === 'string') {
+      tasks.forEach(({ state, parameters }) => {
+        const { shape, path, prefix, run_number } = parameters;
+        if (
+          state !== TASK_UNCOLLECTED &&
+          typeof shape === 'string' &&
+          typeof path === 'string'
+        ) {
           const key = collectionKey(path, prefix, run_number as number);
-          gridByCollection.set(key, shape);
+          taskByCollection.set(key, {
+            grid: shape,
+            order: taskByCollection.size,
+          });
         }
       });
     });
 
-    const rasters: Record<string, GridRaster> = {};
+    const latest = new Map<string, { order: number; raster: GridRaster }>();
     Object.values(sources).forEach((desc) => {
-      const grid = gridByCollection.get(desc.collection);
+      const task = taskByCollection.get(desc.collection);
       const size = gridSize(desc);
-      if (grid && size) {
+      if (task && size && task.order >= (latest.get(task.grid)?.order ?? -1)) {
         const raster = gridRaster(desc.id, ...size);
         raster.update(data[desc.id], runs[desc.id] ?? 0);
-        rasters[grid] = raster;
+        latest.set(task.grid, { order: task.order, raster });
       }
     });
-    return rasters;
+    return Object.fromEntries(
+      [...latest].map(([grid, { raster }]) => [grid, raster]),
+    );
   },
 );
