@@ -79,6 +79,14 @@ class DataPublisherAdapter(AdapterBase):
     def state(self):
         return HardwareObjectState.READY.name
 
+    def attributes(self):
+        """Sources with their data, for the initial state of the UI.
+
+        AdapterBase.attributes looks up the resource handler by class name,
+        not by the handler name "data_publisher".
+        """
+        return {"sources": self.sources()}
+
     def sources(self) -> dict:
         """All sources with their data, keyed by id."""
         try:
