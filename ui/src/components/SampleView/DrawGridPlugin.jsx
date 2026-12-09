@@ -525,6 +525,7 @@ export default class DrawGridPlugin {
       );
     }
 
+    const projection = gd.projection ?? 1;
     const shapeGroup = new GridGroup(shapes, {
       hasBorders: false,
       hasControls: false,
@@ -541,7 +542,14 @@ export default class DrawGridPlugin {
       left,
       originX: 'left',
       originY: 'top',
+      // Spins with omega, mirrored when seen from behind
+      scaleY: Math.abs(projection),
+      flipY: projection < 0,
     });
+    if (projection < 0) {
+      // the drawn top edge is now the bottom edge
+      shapeGroup.set({ top: top + shapeGroup.height * projection });
+    }
     return { shapeGroup, gridData };
   }
 

@@ -61,6 +61,7 @@ export interface GridShape extends BaseShape {
   dxMm: number;
   dyMm: number;
   hideThreshold: number;
+  projection?: number; // cos of the omega rotation since the grid was drawn
   stepsX: number;
   stepsY: number;
   angle: number;
@@ -104,6 +105,22 @@ const shapesSlice = createSlice({
         state.shapes[shape.id] = shape;
       });
     },
+    updateShapePositions(
+      state,
+      action: PayloadAction<
+        Record<
+          string,
+          Pick<BaseShape, 'screenCoord' | 'state'> &
+            Pick<GridShape, 'projection'>
+        >
+      >,
+    ) {
+      Object.entries(action.payload).forEach(([id, position]) => {
+        if (id in state.shapes) {
+          Object.assign(state.shapes[id], position);
+        }
+      });
+    },
     deleteShape(state, action: PayloadAction<string>) {
       const { [action.payload]: _toRemove, ...shapes } = state.shapes;
       state.shapes = shapes;
@@ -121,8 +138,14 @@ const shapesSlice = createSlice({
   },
 });
 
-export const { setShapes, addShape, updateShapes, deleteShape, setOverlay } =
-  shapesSlice.actions;
+export const {
+  setShapes,
+  addShape,
+  updateShapes,
+  updateShapePositions,
+  deleteShape,
+  setOverlay,
+} = shapesSlice.actions;
 
 function selectShapesById(state: { shapes: ShapesState }) {
   return state.shapes.shapes;
