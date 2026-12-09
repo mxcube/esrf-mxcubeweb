@@ -55,7 +55,11 @@ import {
   showVideoMessageOverlay,
   startClickCentring as startClickCentringAction,
 } from './reducers/sampleview';
-import { setShapes, updateShapes } from './reducers/shapes';
+import {
+  setShapes,
+  updateShapePositions,
+  updateShapes,
+} from './reducers/shapes';
 import { setEnergyScanResult } from './reducers/taskResult';
 import { hideWaitDialog, showWaitDialog } from './reducers/waitDialog';
 import { store } from './store';
@@ -139,6 +143,10 @@ class ServerIO {
 
     this.hwrSocket.on('update_shapes', (record) => {
       dispatch(setShapes(record.shapes));
+    });
+
+    this.hwrSocket.on('update_shape_positions', (record) => {
+      dispatch(updateShapePositions(record.shapes));
     });
 
     this.hwrSocket.on('abort_centring', () => {
