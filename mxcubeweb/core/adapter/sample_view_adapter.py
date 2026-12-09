@@ -59,6 +59,7 @@ class SampleViewAdapter(AdapterBase):
         self._click_in_progress = False
 
         self._ho.connect("shapesChanged", self._emit_shapes_updated)
+        self._ho.connect("shapePositionsChanged", self._emit_shape_positions)
         self._ho.connect("newGridResult", self._handle_grid_result)
 
         self._ho.connect("centringStarted", self._centring_started)
@@ -173,6 +174,20 @@ class SampleViewAdapter(AdapterBase):
             shape_dict.update({shape.id: _s})
 
         self.app.server.emit("update_shapes", {"shapes": shape_dict}, namespace="/hwr")
+
+    def _emit_shape_positions(self):
+        """Send only screen positions and states (projection of grids), while
+        motors move.
+        """
+        positions = {}
+        for shape in self._ho.get_shapes():
+            position = {"screenCoord": shape.screen_coord, "state": shape.state}
+            if hasattr(shape, "projection"):
+                position["projection"] = shape.projection
+            positions[shape.id] = position
+        self.app.server.emit(
+            "update_shape_positions", {"shapes": positions}, namespace="/hwr"
+        )
 
     def _handle_grid_result(self, shape):
         self.app.server.emit(
