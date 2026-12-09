@@ -54,6 +54,30 @@ function _GridData() {
   };
 }
 
+/**
+ * Spins a grid with omega: squashed by the projection (cos of the rotation
+ * since it was drawn) across the omega axis, mirrored when seen from behind.
+ * Vertically when the omega axis is horizontal on screen, horizontally when
+ * it is vertical (projectionAxis "x", vertical goniometer head).
+ */
+function rotateWithOmega(shapeGroup, gd) {
+  const projection = gd.projection ?? 1;
+  const alongX = gd.projectionAxis === 'x';
+  shapeGroup.set(
+    alongX
+      ? { scaleX: Math.abs(projection), flipX: projection < 0 }
+      : { scaleY: Math.abs(projection), flipY: projection < 0 },
+  );
+  if (projection < 0) {
+    // the drawn top (left) edge is now the bottom (right) edge
+    shapeGroup.set(
+      alongX
+        ? { left: shapeGroup.left + shapeGroup.width * projection }
+        : { top: shapeGroup.top + shapeGroup.height * projection },
+    );
+  }
+}
+
 export default class DrawGridPlugin {
   constructor() {
     this.startDrawing = this.startDrawing.bind(this);
@@ -525,7 +549,6 @@ export default class DrawGridPlugin {
       );
     }
 
-    const projection = gd.projection ?? 1;
     const shapeGroup = new GridGroup(shapes, {
       hasBorders: false,
       hasControls: false,
@@ -542,14 +565,8 @@ export default class DrawGridPlugin {
       left,
       originX: 'left',
       originY: 'top',
-      // Spins with omega, mirrored when seen from behind
-      scaleY: Math.abs(projection),
-      flipY: projection < 0,
     });
-    if (projection < 0) {
-      // the drawn top edge is now the bottom edge
-      shapeGroup.set({ top: top + shapeGroup.height * projection });
-    }
+    rotateWithOmega(shapeGroup, gd);
     return { shapeGroup, gridData };
   }
 

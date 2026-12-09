@@ -184,6 +184,7 @@ class SampleViewAdapter(AdapterBase):
             position = {"screenCoord": shape.screen_coord, "state": shape.state}
             if hasattr(shape, "projection"):
                 position["projection"] = shape.projection
+                position["projectionAxis"] = shape.projection_axis
             positions[shape.id] = position
         self.app.server.emit(
             "update_shape_positions", {"shapes": positions}, namespace="/hwr"
