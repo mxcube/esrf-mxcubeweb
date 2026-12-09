@@ -7,7 +7,13 @@ def test_shape_positions_event(client):
 
     shapes = [
         SimpleNamespace(id="P1", screen_coord=(10, 20), state="SAVED"),
-        SimpleNamespace(id="G1", screen_coord=(1, 2), state="SAVED", projection=0.5),
+        SimpleNamespace(
+            id="G1",
+            screen_coord=(1, 2),
+            state="SAVED",
+            projection=0.5,
+            projection_axis="x",
+        ),
     ]
     emitted = []
     adapter = SampleViewAdapter.__new__(SampleViewAdapter)
@@ -24,7 +30,12 @@ def test_shape_positions_event(client):
             {
                 "shapes": {
                     "P1": {"screenCoord": (10, 20), "state": "SAVED"},
-                    "G1": {"screenCoord": (1, 2), "state": "SAVED", "projection": 0.5},
+                    "G1": {
+                        "screenCoord": (1, 2),
+                        "state": "SAVED",
+                        "projection": 0.5,
+                        "projectionAxis": "x",
+                    },
                 }
             },
         )
