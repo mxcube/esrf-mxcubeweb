@@ -51,8 +51,35 @@ interface PointsPlotProps {
   height: number;
 }
 
+/**
+ * The points ordered by x, each z kept with its point. uPlot needs ascending x:
+ * it finds the x extent and the range of points to draw by binary search.
+ * Producers may publish out of order (e.g. images processed in parallel).
+ */
+export function sortByX(data: DataPoints): DataPoints {
+  const { x, y, z } = data;
+  let sorted = true;
+  for (let i = 1; i < x.length && sorted; i++) {
+    sorted = x[i - 1] <= x[i];
+  }
+  if (sorted) {
+    return data;
+  }
+  const order = x.map((_, i) => i).sort((a, b) => x[a] - x[b] || a - b);
+  return {
+    x: order.map((i) => x[i]),
+    y: order.map((i) => y[i]),
+    ...(z && { z: order.map((i) => z[i]) }),
+  };
+}
+
 /** Points of a 1D source, coloured by z if published. */
-export default function PointsPlot({ desc, data, height }: PointsPlotProps) {
+export default function PointsPlot({
+  desc,
+  data: rawData,
+  height,
+}: PointsPlotProps) {
+  const data = useMemo(() => sortByX(rawData), [rawData]);
   // The paths function reads z through a ref, so new points don't rebuild the chart
   const zRef = useRef(data.z);
   zRef.current = data.z;
