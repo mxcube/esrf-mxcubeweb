@@ -62,6 +62,7 @@ export interface GridShape extends BaseShape {
   dyMm: number;
   hideThreshold: number;
   projection?: number; // cos of the omega rotation since the grid was drawn
+  projectionAxis?: 'x' | 'y'; // screen axis it scales, x: vertical omega axis
   stepsX: number;
   stepsY: number;
   angle: number;
@@ -111,7 +112,7 @@ const shapesSlice = createSlice({
         Record<
           string,
           Pick<BaseShape, 'screenCoord' | 'state'> &
-            Pick<GridShape, 'projection'>
+            Pick<GridShape, 'projection' | 'projectionAxis'>
         >
       >,
     ) {
