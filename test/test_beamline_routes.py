@@ -154,3 +154,10 @@ def test_data_publisher_sources(client):
     )
     assert resp.status_code == 200
     assert isinstance(json.loads(resp.data), dict)
+
+
+def test_data_publisher_sources_in_initial_state(client):
+    """The UI gets the sources, with their data, when it (re)loads."""
+    resp = client.get("/mxcube/api/v0.1/hwobj/beamline/beamline/get_value")
+    publisher = json.loads(resp.data)["hardwareObjects"]["data_publisher"]
+    assert isinstance(publisher["attributes"]["sources"], dict)

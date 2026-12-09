@@ -4,6 +4,7 @@ import { Button, Table } from 'react-bootstrap';
 import { useDispatch, useSelector } from 'react-redux';
 
 import { showTaskForm } from '../../actions/taskForm';
+import { TASK_UNCOLLECTED } from '../../constants';
 import { collectionKey } from '../DataPublisher/collection';
 import DataPublisherPlot from '../DataPublisher/DataPublisherPlot';
 import TooltipTrigger from '../TooltipTrigger';
@@ -161,16 +162,19 @@ function TaskItem(props) {
                   </tr>
                 </tbody>
               </Table>
-              <DataPublisherPlot
-                collection={collectionKey(
-                  path,
-                  parameters.prefix,
-                  parameters.run_number,
-                )}
-                height={160}
-                showLog={false}
-                className={styles.taskPlot}
-              />
+              {/* Not before collecting: an older source may have the same key */}
+              {data.state !== TASK_UNCOLLECTED && (
+                <DataPublisherPlot
+                  collection={collectionKey(
+                    path,
+                    parameters.prefix,
+                    parameters.run_number,
+                  )}
+                  height={160}
+                  showLog={false}
+                  className={styles.taskPlot}
+                />
+              )}
             </div>
           );
         })}
