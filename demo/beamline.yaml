@@ -155,3 +155,4 @@ configuration:
     gphlworkflow: true
     test_collection: true
     test_mesh_collection: true
+    test_center_and_collect: true
