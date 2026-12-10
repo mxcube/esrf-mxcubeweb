@@ -3,8 +3,10 @@ import json
 import os
 import time
 
+import pytest
 from mxcubecore import HardwareRepository as HWR
 from mxcubecore.model import queue_model_objects as qmo
+from mxcubecore.queue_entry import test_center_and_collect as tcc
 from mxcubecore.queue_entry.base_queue_entry import QUEUE_ENTRY_STATUS
 from mxcubecore.queuelib import QUEUE_FORMAT_VERSION, WARNING
 
@@ -672,3 +674,91 @@ def test_generic_task_update(client):
     assert resp.status_code == 200
     assert json.loads(resp.data)["parameters"]["exp_time"] == 0.2
     assert model.task_data.user_collection_parameters.exp_time == 0.2
+
+
+def test_center_and_collect_simulated(client, monkeypatch):
+    """Simulated TestCenterAndCollect: mesh on the grid, line scan across the
+    rotation axis through the best cell, data set on the best line point."""
+    tasks = json.loads(client.get("/mxcube/api/v0.1/queue/available_tasks").data)
+    assert tasks["test_center_and_collect"]["requires"] == ["grid"]
+    defaults = tasks["test_center_and_collect"]["acq_parameters"]
+
+    sample_view = HWR.beamline.sample_view
+    ppm = HWR.beamline.diffractometer.get_pixels_per_mm()
+    grid = sample_view.add_shape_from_mpos(
+        [HWR.beamline.diffractometer.get_positions()] * 2, (0, 0), "G"
+    )
+    grid.num_cols, grid.num_rows = 4, 3
+    grid.cell_width, grid.cell_height = 20, 20  # micrometre, as the web UI draws
+    grid.cell_h_space = grid.cell_v_space = 0
+    grid.width, grid.height = 80 * ppm[0] / 1000, 60 * ppm[1] / 1000
+    grid.pixels_per_mm = ppm
+    monkeypatch.setattr(tcc, "DATA_SET_IMAGES", 5)
+
+    task = _new_dc_task("1:05", "Sample-1-05/")
+    task["type"] = "test_center_and_collect"
+    task["parameters"] = {
+        **defaults,
+        **task["parameters"],
+        "shape": grid.id,
+        "simulate": True,
+        "scan_exp_time": 0.001,
+        "exp_time": 0.001,
+        "type": "test_center_and_collect",
+        "label": "TestCenterAndCollect",
+        "experiment_name": None,
+        "beam_size": "",
+    }
+    task_id = mxcube.queue.add_task("1:05", task)
+
+    published = _record_published(monkeypatch)
+    data = {}
+
+    def pub(source_id, point):
+        published.append(("pub", (source_id, point)))
+        for axis in ("x", "y", "z"):
+            data.setdefault(source_id, {}).setdefault(axis, []).append(point.get(axis))
+
+    dp = HWR.beamline.data_publisher
+    monkeypatch.setattr(dp, "pub", pub)
+    monkeypatch.setattr(dp, "get_data", lambda source_id: data.get(source_id, {}))
+
+    shapes_before = set(sample_view.shapes)
+    _model, entry = HWR.beamline.queue_manager.get_entry(task_id)
+    try:
+        entry.execute()
+        new_shapes = [sample_view.get_shape(s) for s in sample_view.shapes]
+        new_shapes = [s for s in new_shapes if s.id not in shapes_before]
+        line_ends = [
+            sample_view.get_shape(ref).mpos()
+            for s in new_shapes
+            if s.t == "L"
+            for ref in s.refs
+        ]
+    finally:
+        for sid in [grid.id] + [s.id for s in new_shapes]:
+            sample_view.delete_shape(sid)
+
+    sources = [args[0] for method, args in published if method == "register"]
+    assert len(sources) == 3  # mesh, line, data set
+    mesh_id, line_id, data_set_id = sources
+    assert len(data[mesh_id]["x"]) == 12
+    assert data[line_id]["x"] == [1, 2, 3]  # one point per grid row
+    assert len(data[data_set_id]["x"]) == 5
+
+    lines = [s for s in new_shapes if s.t == "L"]
+    points = [s for s in new_shapes if s.t == "P"]
+    assert len(lines) == 1 and len(lines[0].refs) == 2
+    assert len(points) == 3  # line ends and the best point
+    # the line and the best point are seen 90 degrees after the grid
+    grid_omega = grid.get_centred_position().omega
+    for shape in points:
+        assert abs(shape.mpos()["omega"] - grid_omega - 90) < 0.01
+    # the line crosses the best mesh cell: along the (horizontal) rotation axis
+    # it is at the centre of the cell's column, 20 um cells from the top left
+    col, _row, _hits = tcc.best_mesh_cell(data[mesh_id])
+    phiy_dir = sample_view.centring_motors["phiy"].direction
+    cell_phiy = grid.get_centred_position().phiy + phiy_dir * (col - 0.5) * 0.02
+    assert len(line_ends) == 2
+    for end in line_ends:
+        assert end["phiy"] == pytest.approx(cell_phiy, abs=0.003)

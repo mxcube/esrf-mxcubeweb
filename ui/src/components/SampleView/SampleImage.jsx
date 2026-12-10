@@ -22,6 +22,7 @@ import { addDistancePoint, setImageRatio } from '../../reducers/sampleview.js';
 import { selectSelectedShapeIds, setOverlay } from '../../reducers/shapes.js';
 import { StreamSwitch } from '../Argus/StreamSwitch.jsx';
 import { selectGridRasters } from '../DataPublisher/gridSources';
+import { selectLineProfiles } from '../DataPublisher/lineSources';
 import SampleControls from '../SampleControls/SampleControls';
 import DrawGridPlugin from './DrawGridPlugin';
 import { GridGroup } from './FabricObjects/gridGroup.js';
@@ -31,6 +32,7 @@ import {
   makeCentringHorizontalLine,
   makeCentringVerticalLine,
   makeImageOverlay,
+  makeLineResults,
   makeLines,
   makePoints,
   makeTwoDPoints,
@@ -831,6 +833,17 @@ class SampleImage extends React.Component {
       this.canvas.add(this.centringVerticalLine);
     }
 
+    // Published line scan results, under the lines; not selectable
+    this.canvas.add(
+      ...makeLineResults(
+        lines,
+        this.props.lineProfiles,
+        imageRatio,
+        pixelsPerMm,
+        beamSize,
+      ),
+    );
+
     const fabricSelectables = [...makeLines(lines, imageRatio)];
 
     // Grids already defined (drawn); those with published data stay visible
@@ -1013,6 +1026,7 @@ function mapStateToProps(state) {
     drawGrid: state.sampleview.drawGrid,
     selectedShapes: selectSelectedShapeIds(state),
     gridRasters: selectGridRasters(state),
+    lineProfiles: selectLineProfiles(state),
     pixelsPerMm: state.sampleview.pixelsPerMm,
     beamPosition: state.sampleview.beamPosition,
     beamShape: state.sampleview.beamShape,

@@ -10,6 +10,8 @@ import { collectionKey } from './collection';
  * (shape) id, updated with the latest data. A grid collected several times
  * shows its latest collection (last in the queue). Tasks not collected yet
  * are ignored, so they never show an older source with the same key.
+ * A source can also name its grid in `meta.shape`, e.g. the mesh scan of a
+ * centring task; it then counts as later than the queued tasks.
  */
 export const selectGridRasters = createSelector(
   [
@@ -36,8 +38,13 @@ export const selectGridRasters = createSelector(
     });
 
     const latest = new Map<string, { order: number; raster: GridRaster }>();
-    Object.values(sources).forEach((desc) => {
-      const task = taskByCollection.get(desc.collection);
+    Object.values(sources).forEach((desc, index) => {
+      const { shape } = desc.meta;
+      const task =
+        taskByCollection.get(desc.collection) ??
+        (typeof shape === 'string' && shape
+          ? { grid: shape, order: taskByCollection.size + index }
+          : undefined);
       const size = gridSize(desc);
       if (task && size && task.order >= (latest.get(task.grid)?.order ?? -1)) {
         const raster = gridRaster(desc.id, ...size);
