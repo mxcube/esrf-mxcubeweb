@@ -677,8 +677,8 @@ def test_generic_task_update(client):
 
 
 def test_center_and_collect_simulated(client, monkeypatch):
-    """Simulated TestCenterAndCollect: mesh on the grid, line scan across the
-    rotation axis through the best cell, data set on the best line point."""
+    """Simulated TestCenterAndCollect: mesh on the grid, finer mesh 90 degrees
+    later centred on the best cell, data set on the best fine mesh cell."""
     tasks = json.loads(client.get("/mxcube/api/v0.1/queue/available_tasks").data)
     assert tasks["test_center_and_collect"]["requires"] == ["grid"]
     defaults = tasks["test_center_and_collect"]["acq_parameters"]
@@ -729,36 +729,39 @@ def test_center_and_collect_simulated(client, monkeypatch):
         entry.execute()
         new_shapes = [sample_view.get_shape(s) for s in sample_view.shapes]
         new_shapes = [s for s in new_shapes if s.id not in shapes_before]
-        line_ends = [
-            sample_view.get_shape(ref).mpos()
-            for s in new_shapes
-            if s.t == "L"
-            for ref in s.refs
-        ]
+        # sent to the web UI as a drawn grid is
+        shape_dicts = [json.loads(json.dumps(s.as_dict())) for s in new_shapes]
     finally:
         for sid in [grid.id] + [s.id for s in new_shapes]:
             sample_view.delete_shape(sid)
 
     sources = [args[0] for method, args in published if method == "register"]
-    assert len(sources) == 3  # mesh, line, data set
-    mesh_id, line_id, data_set_id = sources
+    assert len(sources) == 3  # mesh, fine mesh, data set
+    mesh_id, fine_id, data_set_id = sources
     assert len(data[mesh_id]["x"]) == 12
-    assert data[line_id]["x"] == [1, 2, 3]  # one point per grid row
+    side = 2 * tcc.FINE_MESH_HALF_SIZE + 1
+    assert len(data[fine_id]["x"]) == side * side
     assert len(data[data_set_id]["x"]) == 5
 
-    lines = [s for s in new_shapes if s.t == "L"]
+    grids = [s for s in new_shapes if s.t == "G"]
     points = [s for s in new_shapes if s.t == "P"]
-    assert len(lines) == 1 and len(lines[0].refs) == 2
-    assert len(points) == 3  # line ends and the best point
-    # the line and the best point are seen 90 degrees after the grid
+    assert len(grids) == 1 and len(points) == 1  # fine mesh and best point
+    (fine,) = grids
+    (fine_dict,) = [d for d in shape_dicts if d["t"] == "G"]
+    assert fine_dict["num_cols"] == side and fine_dict["cell_width"] > 0
+    beam_w, beam_h = HWR.beamline.beam.get_value()[:2]
+    assert (fine.num_cols, fine.num_rows) == (side, side)
+    assert (fine.cell_width, fine.cell_height) == pytest.approx(
+        (beam_w * 1000, beam_h * 1000)
+    )
+    # the fine mesh and the best point are seen 90 degrees after the grid
     grid_omega = grid.get_centred_position().omega
-    for shape in points:
-        assert abs(shape.mpos()["omega"] - grid_omega - 90) < 0.01
-    # the line crosses the best mesh cell: along the (horizontal) rotation axis
-    # it is at the centre of the cell's column, 20 um cells from the top left
+    for shape in (fine, points[0]):
+        assert abs(shape.get_centred_position().omega - grid_omega - 90) < 0.01
+    # the fine mesh is centred on the best cell of the first mesh: along the
+    # (horizontal) rotation axis at the centre of the cell's column, 20 um
+    # cells from the top left
     col, _row, _hits = tcc.best_mesh_cell(data[mesh_id])
     phiy_dir = sample_view.centring_motors["phiy"].direction
     cell_phiy = grid.get_centred_position().phiy + phiy_dir * (col - 0.5) * 0.02
-    assert len(line_ends) == 2
-    for end in line_ends:
-        assert end["phiy"] == pytest.approx(cell_phiy, abs=0.003)
+    assert fine.cp_list[1].phiy == pytest.approx(cell_phiy, abs=0.003)
