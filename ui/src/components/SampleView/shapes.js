@@ -1,5 +1,7 @@
 import { Circle, Ellipse, FabricText, Path, Rect, Triangle } from 'fabric';
 
+import { colorAt } from '../Plot/colorScale';
+
 export function makeRectangle(posX, posY, sizeX, sizeY, color) {
   return new Rect({
     left: posX,
@@ -434,6 +436,67 @@ export function makeLines(lines, imageRatio) {
     );
   });
   return fabricLines;
+}
+
+// Same opacity as the published mesh results (DrawGridPlugin)
+const LINE_RESULT_OPACITY = 0.6;
+
+/**
+ * Published results of line scans: one beam sized rectangle per point,
+ * evenly spaced from the first to the second end of the line, coloured by
+ * its value. Points without a value yet are left out.
+ *
+ * @param {object} lines - line shapes by id
+ * @param {object} profiles - LineProfile by line id (selectLineProfiles)
+ * @param {number} imageRatio
+ * @param {number[]} pixelsPerMm
+ * @param {{x: number, y: number}} beamSize - in mm
+ */
+export function makeLineResults(
+  lines,
+  profiles,
+  imageRatio,
+  pixelsPerMm,
+  beamSize,
+) {
+  const width = beamSize.x * pixelsPerMm[0] * imageRatio;
+  const height = beamSize.y * pixelsPerMm[1] * imageRatio;
+  const rects = [];
+  if (!(width > 0 && height > 0)) {
+    return rects;
+  }
+  Object.entries(lines).forEach(([id, line]) => {
+    const profile = profiles[id];
+    if (!profile || line.state === 'HIDDEN' || line.userState === 'HIDDEN') {
+      return;
+    }
+    const [x1, y1, x2, y2] = line.screenCoord.map((v) => v * imageRatio);
+    const { points, values, min, max } = profile;
+    const span = max - min;
+    values.forEach((value, i) => {
+      if (value === undefined) {
+        return;
+      }
+      const t = points > 1 ? i / (points - 1) : 0.5;
+      rects.push(
+        new Rect({
+          left: x1 + (x2 - x1) * t,
+          top: y1 + (y2 - y1) * t,
+          originX: 'center',
+          originY: 'center',
+          width,
+          height,
+          fill: colorAt(span > 0 ? (value - min) / span : 1),
+          strokeWidth: 0,
+          opacity: LINE_RESULT_OPACITY,
+          selectable: false,
+          evented: false,
+          objectCaching: false,
+        }),
+      );
+    });
+  });
+  return rects;
 }
 
 export function makeImageOverlay(iR, ppMm, bP, bSh, bSi, cCP, dP, canvas) {
