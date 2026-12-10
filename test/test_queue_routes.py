@@ -3,9 +3,15 @@ import json
 import os
 import time
 
+import pytest
 from mxcubecore import HardwareRepository as HWR
+from mxcubecore.HardwareObjects.ESRF.ESRFMultiCollect import ESRFMultiCollect
 from mxcubecore.model import queue_model_objects as qmo
-from mxcubecore.queue_entry.base_queue_entry import QUEUE_ENTRY_STATUS
+from mxcubecore.model.data_publisher import collection_key, mesh_lines, mesh_position
+from mxcubecore.queue_entry import test_center_and_collect as tcc
+from mxcubecore.queue_entry.base_queue_entry import (
+    QUEUE_ENTRY_STATUS,
+)
 from mxcubecore.queuelib import QUEUE_FORMAT_VERSION, WARNING
 
 from mxcubeweb.app import MXCUBEApplication as mxcube
@@ -672,3 +678,357 @@ def test_generic_task_update(client):
     assert resp.status_code == 200
     assert json.loads(resp.data)["parameters"]["exp_time"] == 0.2
     assert model.task_data.user_collection_parameters.exp_time == 0.2
+
+
+def _fake_hardware(monkeypatch):
+    """Stand-ins for the beamline in TestCenterAndCollect: the mesh scans and
+    the data set publish made up hits, as mxstreamwatch would, the mesh hits
+    peaking on one cell. Returns the recorded data publisher calls and the
+    published data per source."""
+    published = _record_published(monkeypatch)
+    data = {}
+    dp = HWR.beamline.data_publisher
+
+    def pub(source_id, point):
+        published.append(("pub", (source_id, point)))
+        for axis, value in point.items():
+            data.setdefault(source_id, {}).setdefault(axis, []).append(value)
+
+    monkeypatch.setattr(dp, "pub", pub)
+    monkeypatch.setattr(dp, "get_data", lambda source_id: data.get(source_id, {}))
+    monkeypatch.setattr(
+        dp,
+        "get_description",
+        lambda source_id: [{"running": False}] if source_id in data else [],
+    )
+
+    def source(dc):
+        pt = dc.acquisitions[0].path_template
+        key = collection_key(pt.directory, pt.get_prefix(), pt.run_number)
+        prefix = HWR.beamline.collect.get_property("stream_appendix_source", "online")
+        return f"{prefix}:{key}", key
+
+    def run_mesh(_entry, dc):
+        source_id, key = source(dc)
+        cols, rows = dc.grid.num_cols, dc.grid.num_rows
+        peak_col, peak_row = (cols - 1) // 3, (rows - 1) * 2 // 3
+        dp.register(source_id, "mesh", collection=key, meta={"shape": dc.grid.id})
+        dp.start(source_id)
+        for image in range(cols * rows):
+            col, row = mesh_position(image, cols, rows=rows, lines=mesh_lines(None))
+            hits = 300 if (col, row) == (peak_col, peak_row) else 20
+            dp.pub(source_id, {"x": col + 1, "y": row + 1, "z": hits})
+        dp.stop(source_id)
+        return tcc.wait_for_online_processing(dc)
+
+    def collect_dc(_entry, dc, _view):
+        source_id, key = source(dc)
+        dp.register(source_id, "Hits per image", collection=key)
+        dp.start(source_id)
+        for image in range(dc.acquisitions[0].acquisition_parameters.num_images):
+            dp.pub(source_id, {"x": image + 1, "y": 250})
+        dp.stop(source_id)
+
+    monkeypatch.setattr(tcc.TestCenterAndCollectQueueEntry, "_run_mesh", run_mesh)
+    monkeypatch.setattr(tcc.DataCollectionQueueEntry, "collect_dc", collect_dc)
+    return published, data
+
+
+def test_center_and_collect_fast_mesh_parameters(client):
+    """The fast mesh runs a centring mesh without a queue entry of its own:
+    its collection must still give the collect parameters (to_collect_dict)
+    and the stream appendix a standard mesh has."""
+    tasks = json.loads(client.get("/mxcube/api/v0.1/queue/available_tasks").data)
+    defaults = tasks["test_center_and_collect"]["acq_parameters"]
+    sample_view = HWR.beamline.sample_view
+    _wait_omega_settled()
+    grid = sample_view.add_shape_from_mpos(
+        [HWR.beamline.diffractometer.get_positions()] * 2, (0, 0), "G"
+    )
+    grid.num_cols, grid.num_rows = 4, 3
+    grid.cell_width, grid.cell_height = 20, 20
+    grid.cell_h_space = grid.cell_v_space = 0
+
+    task = _new_dc_task("1:05", "Sample-1-05/")
+    task["type"] = "test_center_and_collect"
+    task["parameters"] = {
+        **defaults,
+        **task["parameters"],
+        "shape": grid.id,
+        "type": "test_center_and_collect",
+        "label": "TestCenterAndCollect",
+        "experiment_name": None,
+        "beam_size": "",
+    }
+    task_id = mxcube.queue.add_task("1:05", task)
+    model, entry = HWR.beamline.queue_manager.get_entry(task_id)
+    try:
+        dc = entry._mesh_collection(grid)
+        params = qmo.to_collect_dict(
+            dc,
+            model.get_sample_node(),
+            dc.acquisitions[0].acquisition_parameters.centred_position,
+        )[0]
+    finally:
+        sample_view.delete_shape(grid.id)
+
+    assert params["sessionId"] == HWR.beamline.session.session_id
+    assert params["sample_view_shape"] == grid.id
+    assert params["fileinfo"]["prefix"].startswith("mesh_")
+    # the ESRF collect (the fast mesh runs on it) makes a mesh appendix of them
+    collect = ESRFMultiCollect("collect")
+    collect.set_mesh_scan_parameters(4, 12, None, None)
+    collect.set_mesh(True)
+    appendix = collect.get_stream_appendix(params, num_images=12)
+    assert appendix.kind == "mesh"
+    assert (appendix.columns * appendix.rows) == 12
+    assert appendix.shape == grid.id
+
+
+def _sample_list_entry(monkeypatch, defaults):
+    """TestCenterAndCollect queue entry (on fake hardware) added as the sample list
+    adds it (no shape); with the list its diagnostics files are recorded in,
+    as (file name, diagnostics)."""
+    monkeypatch.setattr(tcc, "DATA_SET_IMAGES", 5)
+    monkeypatch.setattr(tcc, "FINE_MESH_HALF_SIZE", 1)
+    task = _new_dc_task("1:05", "Sample-1-05/")
+    task["type"] = "test_center_and_collect"
+    task["parameters"] = {
+        **defaults,
+        **task["parameters"],
+        "scan_exp_time": 0.0001,
+        "exp_time": 0.0001,
+        "type": "test_center_and_collect",
+        "label": "TestCenterAndCollect",
+        "experiment_name": None,
+        "beam_size": "",
+    }
+    task["parameters"]["shape"] = -1  # as the sample list sends it
+    task_id = mxcube.queue.add_task("1:05", task)
+    _fake_hardware(monkeypatch)
+    written = []
+    monkeypatch.setattr(
+        tcc,
+        "_write_diagnostics",
+        lambda pt, diag: written.append(
+            (
+                f"{pt.get_prefix()}_{pt.run_number}_diagnostics.json",
+                json.loads(json.dumps(tcc._plain(diag))),
+            )
+        ),
+    )
+    _model, entry = HWR.beamline.queue_manager.get_entry(task_id)
+    return entry, written
+
+
+def test_center_and_collect_from_sample_list(client, monkeypatch):
+    """Added from the sample list (no grid): the first mesh is made from the
+    loop tip, the newest point, along the sample and across it."""
+    tasks = json.loads(client.get("/mxcube/api/v0.1/queue/available_tasks").data)
+    assert "sample_list" in tasks["test_center_and_collect"]["requires"]
+    defaults = tasks["test_center_and_collect"]["acq_parameters"]
+    sample_view = HWR.beamline.sample_view
+    _wait_omega_settled()
+    tip = sample_view.add_shape_from_mpos(
+        [HWR.beamline.diffractometer.get_positions()], (0, 0), "P"
+    )
+    entry, written = _sample_list_entry(monkeypatch, defaults)
+    shapes_before = set(sample_view.shapes)
+    new_shapes = []
+    try:
+        entry.execute()
+        new_shapes = [sample_view.get_shape(s) for s in sample_view.shapes]
+        new_shapes = [s for s in new_shapes if s.id not in shapes_before]
+        tip_pos = tip.mpos()
+    finally:
+        for sid in [tip.id] + [s.id for s in new_shapes]:
+            sample_view.delete_shape(sid)
+
+    grids = sorted((s for s in new_shapes if s.t == "G"), key=lambda g: g.id)
+    assert len(grids) == 2  # from the tip, and the fine mesh
+    first = grids[0]
+
+    # diagnostics for the data set's metadata.json: JSON only, with the
+    # motor positions and the grids' positions and dimensions
+    diag = json.loads(json.dumps(entry._diagnostics))
+    assert diag["grid_source"] == "loop_tip"
+    # written next to each mesh: the first with that mesh, the second with both
+    assert [name.split("_")[0] for name, _ in written] == ["mesh", "fine"]
+    assert all(name.endswith("_diagnostics.json") for name, _ in written)
+    assert "mesh" in written[0][1]
+    assert "fine_mesh" not in written[0][1]
+    assert written[1][1]["fine_mesh"]["grid"]["id"] == diag["fine_mesh"]["grid"]["id"]
+    assert diag["tip"]["point"] == tip.name
+    assert "phiy" in diag["start_position"]
+    assert diag["mesh"]["grid"]["id"] == first.id
+    assert diag["mesh"]["grid"]["columns"] == first.num_cols
+    assert diag["mesh"]["grid"]["rows"] == first.num_rows
+    assert "phiy" in diag["mesh"]["grid"]["top_left"]
+    assert diag["mesh"]["best_cell"]["hits"] >= 0
+    assert diag["fine_mesh"]["grid"]["id"] == grids[1].id
+    assert "omega" in diag["rotated_to"]
+    assert "phiy" in diag["data_set"]["position"]
+    sample = qmo.Sample()
+    dcs = [qmo.DataCollection(), qmo.DataCollection()]
+    for dc in dcs:
+        dc.acquisitions[0].path_template.directory = "/data/visitor/mx1/id00/RAW"
+        dc.lims_session_id = None
+    dcs[0].diagnostics = diag
+    assert qmo.to_collect_dict(dcs[0], sample)[0]["diagnostics"] == diag
+    assert "diagnostics" not in qmo.to_collect_dict(dcs[1], sample)[0]
+    beam_w, beam_h = HWR.beamline.beam.get_value()[:2]
+    head = getattr(HWR.beamline.diffractometer, "head_orientation", None)
+    towards = tcc.TIP_MESH_TOWARDS.get(head or "horizontal", "right")
+    left, _top, width, height = tcc.tip_mesh_rect(
+        tcc.TIP_MESH_LENGTH, tcc.TIP_MESH_WIDTH, towards, tcc.TIP_MESH_MARGIN
+    )
+    assert first.num_cols == tcc.cells_to_cover(width, beam_w)
+    assert first.num_rows == tcc.cells_to_cover(height, beam_h)
+    assert first.cell_width == pytest.approx(beam_w * 1000)
+    # the grid starts TIP_MESH_MARGIN before the tip and runs along the
+    # sample: its centre is that far plus half the grid away along the
+    # rotation axis (phiy, horizontal axis)
+    if towards == "right":
+        centre = first.get_centred_positions()[1]
+        phiy_dir = sample_view.centring_motors["phiy"].direction
+        assert centre.phiy - tip_pos["phiy"] == pytest.approx(
+            phiy_dir * (left + first.num_cols * beam_w / 2), abs=0.003
+        )
+
+
+def test_center_and_collect_failure_diagnostics(client, monkeypatch):
+    """A failed run writes the diagnostics gathered so far, with the error,
+    next to the task's images."""
+    tasks = json.loads(client.get("/mxcube/api/v0.1/queue/available_tasks").data)
+    defaults = tasks["test_center_and_collect"]["acq_parameters"]
+    sample_view = HWR.beamline.sample_view
+    _wait_omega_settled()
+    entry, written = _sample_list_entry(monkeypatch, defaults)
+
+    def no_hits(_data):
+        msg = "no hits"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(tcc, "best_mesh_cell", no_hits)
+    shapes_before = set(sample_view.shapes)
+    try:
+        with pytest.raises(RuntimeError, match="no hits"):
+            entry.execute()
+    finally:
+        for sid in set(sample_view.shapes) - shapes_before:
+            sample_view.delete_shape(sid)
+
+    assert len(written) == 1
+    name, diag = written[0]
+    pt = entry.get_data_model().acquisitions[0].path_template
+    assert name == f"{pt.get_prefix()}_{pt.run_number}_diagnostics.json"
+    assert diag["error"] == "RuntimeError: no hits"
+    assert diag["grid_source"] == "loop_tip"
+    assert "mesh" not in diag
+
+
+def _wait_omega_settled(timeout=120.0):
+    """Omega at rest at 0 degrees: the centring turns it by +90 and the demo
+    omega only goes to 360. The demo omega may still turn (state READY) after
+    an earlier test, which would undo a move: wait until it reads the same
+    twice, move it to 0, and wait again, so a grid gets where omega is."""
+    omega = HWR.beamline.diffractometer.omega
+
+    def settle():
+        deadline = time.monotonic() + timeout
+        last = omega.get_value()
+        while time.monotonic() < deadline:
+            time.sleep(0.3)
+            value = omega.get_value()
+            if abs(value - last) < 1e-3:
+                return value
+            last = value
+        msg = "Demo omega did not settle"
+        raise TimeoutError(msg)
+
+    settle()
+    omega.set_value(0, timeout=timeout)
+    assert abs(settle()) < 1e-3
+
+
+def test_center_and_collect_on_grid(client, monkeypatch):
+    """TestCenterAndCollect on fake hardware: mesh on the grid, finer mesh 90 degrees
+    later centred on the best cell, data set on the best fine mesh cell."""
+    tasks = json.loads(client.get("/mxcube/api/v0.1/queue/available_tasks").data)
+    assert "grid" in tasks["test_center_and_collect"]["requires"]
+    defaults = tasks["test_center_and_collect"]["acq_parameters"]
+
+    sample_view = HWR.beamline.sample_view
+    ppm = HWR.beamline.diffractometer.get_pixels_per_mm()
+    _wait_omega_settled()
+    grid = sample_view.add_shape_from_mpos(
+        [HWR.beamline.diffractometer.get_positions()] * 2, (0, 0), "G"
+    )
+    grid.num_cols, grid.num_rows = 4, 3
+    grid.cell_width, grid.cell_height = 20, 20  # micrometre, as the web UI draws
+    grid.cell_h_space = grid.cell_v_space = 0
+    grid.width, grid.height = 80 * ppm[0] / 1000, 60 * ppm[1] / 1000
+    grid.pixels_per_mm = ppm
+    monkeypatch.setattr(tcc, "DATA_SET_IMAGES", 5)
+
+    task = _new_dc_task("1:05", "Sample-1-05/")
+    task["type"] = "test_center_and_collect"
+    task["parameters"] = {
+        **defaults,
+        **task["parameters"],
+        "shape": grid.id,
+        "scan_exp_time": 0.001,
+        "exp_time": 0.001,
+        "type": "test_center_and_collect",
+        "label": "TestCenterAndCollect",
+        "experiment_name": None,
+        "beam_size": "",
+    }
+    task_id = mxcube.queue.add_task("1:05", task)
+
+    published, data = _fake_hardware(monkeypatch)
+
+    shapes_before = set(sample_view.shapes)
+    new_shapes = []
+    _model, entry = HWR.beamline.queue_manager.get_entry(task_id)
+    try:
+        entry.execute()
+        new_shapes = [sample_view.get_shape(s) for s in sample_view.shapes]
+        new_shapes = [s for s in new_shapes if s.id not in shapes_before]
+        # sent to the web UI as a drawn grid is
+        shape_dicts = [json.loads(json.dumps(s.as_dict())) for s in new_shapes]
+    finally:
+        for sid in [grid.id] + [s.id for s in new_shapes]:
+            sample_view.delete_shape(sid)
+
+    sources = [args[0] for method, args in published if method == "register"]
+    assert len(sources) == 3  # mesh, fine mesh, data set
+    mesh_id, fine_id, data_set_id = sources
+    assert len(data[mesh_id]["x"]) == 12
+    side = 2 * tcc.FINE_MESH_HALF_SIZE + 1
+    assert len(data[fine_id]["x"]) == side * side
+    assert len(data[data_set_id]["x"]) == 5
+
+    grids = [s for s in new_shapes if s.t == "G"]
+    points = [s for s in new_shapes if s.t == "P"]
+    assert len(grids) == 1 and len(points) == 1  # fine mesh and best point
+    (fine,) = grids
+    (fine_dict,) = [d for d in shape_dicts if d["t"] == "G"]
+    assert fine_dict["num_cols"] == side and fine_dict["cell_width"] > 0
+    beam_w, beam_h = HWR.beamline.beam.get_value()[:2]
+    assert (fine.num_cols, fine.num_rows) == (side, side)
+    assert (fine.cell_width, fine.cell_height) == pytest.approx(
+        (beam_w * 1000, beam_h * 1000)
+    )
+    # the fine mesh and the best point are seen 90 degrees after the grid
+    grid_omega = grid.get_centred_position().omega
+    for shape in (fine, points[0]):
+        turn = shape.get_centred_position().omega - grid_omega
+        assert abs(abs(turn) - 90) < 0.01
+    # the fine mesh is centred on the best cell of the first mesh: along the
+    # (horizontal) rotation axis at the centre of the cell's column, 20 um
+    # cells from the top left
+    col, _row, _hits = tcc.best_mesh_cell(data[mesh_id])
+    phiy_dir = sample_view.centring_motors["phiy"].direction
+    cell_phiy = grid.get_centred_position().phiy + phiy_dir * (col - 0.5) * 0.02
+    assert fine.cp_list[1].phiy == pytest.approx(cell_phiy, abs=0.003)
