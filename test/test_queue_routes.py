@@ -1032,3 +1032,13 @@ def test_center_and_collect_on_grid(client, monkeypatch):
     phiy_dir = sample_view.centring_motors["phiy"].direction
     cell_phiy = grid.get_centred_position().phiy + phiy_dir * (col - 0.5) * 0.02
     assert fine.cp_list[1].phiy == pytest.approx(cell_phiy, abs=0.003)
+
+
+def test_kappa_calibration_task_available(client):
+    """The demo offers the KappaCalibration task, without a shape."""
+    resp = client.get("/mxcube/api/v0.1/queue/available_tasks")
+    task = json.loads(resp.data)["kappa_calibration"]
+    assert task["requires"] == ["no_shape"]
+    props = task["schema"]["user_collection_parameters"]["properties"]
+    assert props["zoom_levels"]["default"] == "1, 7"
+    assert props["save_images"]["default"] is True
