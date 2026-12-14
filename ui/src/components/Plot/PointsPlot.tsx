@@ -7,6 +7,7 @@ import {
 } from '../../reducers/dataPublisher';
 import ColorBar from './ColorBar';
 import { colorPointsPaths, extent } from './colorScale';
+import { nearestPoint, pointTooltipPlugin } from './pointTooltip';
 import UPlotChart, { type ChartOptions } from './UPlotChart';
 
 const COLOR = '#0d6efd';
@@ -32,6 +33,17 @@ function chartOptions(
 
   return {
     legend: { show: false },
+    // Hover marker on the point nearest in x and y, not only in x
+    cursor: {
+      dataIdx: (u, _seriesIdx, closestIdx) => {
+        const { left, top } = u.cursor;
+        if (left === undefined || top === undefined) {
+          return closestIdx;
+        }
+        return nearestPoint(u, left, top)?.idx ?? closestIdx;
+      },
+    },
+    plugins: [pointTooltipPlugin(desc.axis_labels, getZ)],
     scales: {
       x: { time: false },
       ...(Number.isFinite(min) &&

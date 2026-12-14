@@ -21,6 +21,16 @@
   margin-left: auto;
 }
 
+.messages {
+  max-height: 12rem;
+  overflow-y: auto;
+  padding: 0.25rem 0.5rem;
+}
+
+.messages p {
+  margin-bottom: 0.25rem;
+}
+
 .submitButton {
   margin-top: 1em;
 }
