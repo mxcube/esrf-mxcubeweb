@@ -1,4 +1,5 @@
-<object class="MotorMockup">
+<object class="KappaMotorMockup">
+  <kappa_correction>True</kappa_correction>
   <username>Kappa</username>
   <exporter_address>130.235.94.124:9001</exporter_address>
   <motor_name>Kappa</motor_name>
