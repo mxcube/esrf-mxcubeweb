@@ -152,6 +152,7 @@ configuration:
     test_collection: true
     test_mesh_collection: true
     test_center_and_collect: true
+    kappa_calibration: true
 
   undulators:
     - type: PPU35C_GAP
