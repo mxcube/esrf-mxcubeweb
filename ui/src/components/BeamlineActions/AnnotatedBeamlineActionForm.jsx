@@ -5,8 +5,17 @@ import { useDispatch, useSelector } from 'react-redux';
 
 import { stopBeamlineAction } from '../../actions/beamlineActions';
 import { RUNNING } from '../../constants';
+import CustomFieldErrorTemplate from '../Tasks/CustomFieldErrorTemplate';
+import CustomFieldTemplate from '../Tasks/CustomFieldTemplate';
+import CheckboxWidget from '../Tasks/Widgets/CheckboxWidget/CheckboxWidget';
 import styles from './BeamlineActions.module.css';
 
+// Fields in a grid row, as in the task forms, without group headers
+function ObjectFieldTemplate({ properties }) {
+  return <div className="row">{properties.map((p) => p.content)}</div>;
+}
+
+// eslint-disable-next-line react/no-multi-comp
 export default function AnnotatedBeamlineActionForm(props) {
   const { handleStartAction } = props;
   const dispatch = useDispatch();
@@ -25,6 +34,13 @@ export default function AnnotatedBeamlineActionForm(props) {
             liveValidate
             validator={validator}
             schema={JSON.parse(currentAction.arguments[0].jsonschema)}
+            showErrorList={false}
+            templates={{
+              ObjectFieldTemplate,
+              FieldTemplate: CustomFieldTemplate,
+              FieldErrorTemplate: CustomFieldErrorTemplate,
+            }}
+            widgets={{ CheckboxWidget }}
             onSubmit={({ formData }) => {
               handleStartAction(actionId, formData);
             }}
