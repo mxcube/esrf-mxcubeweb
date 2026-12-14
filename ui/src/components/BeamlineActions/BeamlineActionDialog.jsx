@@ -8,8 +8,10 @@ import DataPublisherPlot from '../DataPublisher/DataPublisherPlot';
 import { DraggableModal } from '../DraggableModal';
 import AnnotatedBeamlineActionForm from './AnnotatedBeamlineActionForm';
 import BeamlineActionForm from './BeamlineActionForm';
+import styles from './BeamlineActions.module.css';
 
-const DEFAULT_DIALOG_POSITION = { x: -100, y: 100 };
+// Right aligned by .dialog, over the queue, below the navbar
+const DEFAULT_DIALOG_POSITION = { x: 0, y: 40 };
 
 /**
  * BeamlineActionDialog displays a draggable modal for the current beamline action.
@@ -33,6 +35,7 @@ export default function BeamlineActionDialog({ handleStartAction }) {
   return (
     <DraggableModal
       id="beamlineActionOutput"
+      dialogClassName={styles.dialog}
       show={currentAction.show}
       onHide={handleOnHide}
       defaultpos={DEFAULT_DIALOG_POSITION}

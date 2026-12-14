@@ -19,7 +19,7 @@ export default function AnnotatedBeamlineActionForm(props) {
 
   return (
     <Row className="py-2">
-      <Col className="col-md-4">
+      <Col>
         <div className={styles.formContainer}>
           <JSForm
             liveValidate
