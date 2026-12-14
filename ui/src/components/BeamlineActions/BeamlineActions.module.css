@@ -11,6 +11,16 @@
   margin-left: 0.5em;
 }
 
+/* Over the queue column (right), not the video; beats the global
+   .modal-dialog width rule in main.css */
+:global(.modal-dialog):not([data-default-styles]).dialog {
+  width: 34vw;
+  min-width: 420px;
+  max-width: 90%;
+  margin-right: 1rem;
+  margin-left: auto;
+}
+
 .submitButton {
   margin-top: 1em;
 }
