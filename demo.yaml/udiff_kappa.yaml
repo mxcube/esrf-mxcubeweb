@@ -1,6 +1,7 @@
 %YAML 1.2
 ---
-class: MotorMockup.MotorMockup
+class: KappaMotorMockup.KappaMotorMockup
 configuration:
+  kappa_correction: true
   default_limits: (0, 225)
   username: Kappa

@@ -21,6 +21,7 @@ objects:
   frontlightswitch: udiff_frontlightswitch.yaml
 configuration:
   username: Mock Diffractometer
+  kappa_calibration_file: kappa_calibration.json
   motors: [omega, kappa, kappa_phi, focus, phiy, phiz, sampx, sampy,
            backlight, frontlight]
   nstate_equipment: [aperture, beamstop, capillary, fshutter, zoom,

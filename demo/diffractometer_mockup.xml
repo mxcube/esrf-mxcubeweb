@@ -1,5 +1,6 @@
 <object class="DiffractometerMockup">
   <username>Mock Diffractometer</username>
+  <kappa_calibration_file>kappa_calibration.json</kappa_calibration_file>
   <motors>
     <object href="/udiff_omega" role="omega"/>
     <object href="/udiff_kappa" role="kappa"/>
