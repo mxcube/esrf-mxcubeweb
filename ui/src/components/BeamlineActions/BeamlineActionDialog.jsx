@@ -1,4 +1,5 @@
 import PropTypes from 'prop-types';
+import { useEffect, useRef } from 'react';
 import { Button, Card, Col, Modal, Row } from 'react-bootstrap';
 import { useDispatch, useSelector } from 'react-redux';
 
@@ -25,6 +26,15 @@ export default function BeamlineActionDialog({ handleStartAction }) {
   const currentAction = useSelector(
     (state) => state.beamline.currentBeamlineAction,
   );
+
+  // Keep the newest message in view
+  const messagesRef = useRef(null);
+  useEffect(() => {
+    const el = messagesRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [currentAction.messages.length]);
 
   function handleOnHide() {
     dispatch(hideActionOutput(currentAction.name));
@@ -54,7 +64,7 @@ export default function BeamlineActionDialog({ handleStartAction }) {
         <Row className="py-2">
           <Col>
             {currentAction.messages.length > 0 && (
-              <Card>
+              <Card ref={messagesRef} className={styles.messages}>
                 {currentAction.messages.map((message) => (
                   <p key={message.timestamp}>{message.message}</p>
                 ))}
