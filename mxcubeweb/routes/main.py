@@ -12,6 +12,7 @@ from flask import (
 from mxcubecore import HardwareRepository as HWR
 
 from mxcubeweb import __version__
+from mxcubeweb.core.adapter.sample_view_adapter import click_centring_num_clicks
 from mxcubeweb.core.util import networkutils
 
 _access_log = logging.getLogger("server_access")
@@ -58,7 +59,7 @@ def init_route(app, server, url_prefix):
                 "enable_2d_points": _blc.enable_2d_points,
                 "use_get_samples_from_sc": app.CONFIG.app.USE_GET_SAMPLES_FROM_SC,
                 "autosync_lims": app.CONFIG.app.AUTOSYNC_LIMS,
-                "click_centring_num_clicks": _blc.click_centring_num_clicks,
+                "click_centring_num_clicks": click_centring_num_clicks(),
             }
         )
 
