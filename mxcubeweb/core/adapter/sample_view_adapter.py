@@ -44,6 +44,19 @@ resource_handler_config = ResourceHandlerConfigModel(
 )
 
 
+def click_centring_num_clicks() -> int:
+    """Clicks of the manual centring.
+
+    Returns:
+        manual.n_points of HWR.beamline.optical_centring if configured,
+        else click_centring_num_clicks of the beamline configuration.
+    """
+    manual = getattr(getattr(HWR.beamline, "optical_centring", None), "manual", None)
+    if manual is not None:
+        return int(manual.n_points)
+    return int(HWR.beamline.config.click_centring_num_clicks or 3)
+
+
 class SampleViewAdapter(AdapterBase):
     """Adapter for AbstractSampleView — routes moved into adapter methods."""
 
@@ -52,7 +65,11 @@ class SampleViewAdapter(AdapterBase):
     def __init__(self, ho, role, app):
         super().__init__(ho, role, app, resource_handler_config)
         self._click_count = 0
-        self._click_limit = int(HWR.beamline.config.click_centring_num_clicks or 3)
+        if getattr(HWR.beamline, "optical_centring", None) is not None:
+            logging.getLogger("MX3.HWR").info(
+                "Click centring clicks from optical_centring (manual.n_points); "
+                "click_centring_num_clicks not used"
+            )
         self._centring_point_id = None
         self._error = False
         self._click_lock = Lock()
@@ -207,7 +224,7 @@ class SampleViewAdapter(AdapterBase):
         return centre_positions
 
     def centring_clicks_left(self):
-        return self._click_limit - self._click_count
+        return click_centring_num_clicks() - self._click_count
 
     def centring_reset_click_count(self):
         self._click_count = 0
@@ -427,9 +444,7 @@ class SampleViewAdapter(AdapterBase):
             return self._ho.start_manual_centring()
         except Exception as e:
             msg = "Could not start %s click centring"
-            self.app.server_logger.exception(
-                msg, self.app.beamline.config.click_centring_num_clicks
-            )
+            self.app.server_logger.exception(msg, click_centring_num_clicks())
             msg = "Could not start click centring"
             raise RuntimeError(msg) from e
 
@@ -465,9 +480,7 @@ class SampleViewAdapter(AdapterBase):
         else:
             self.centring_reset_click_count()
             self._ho.cancel_centring()
-            self._ho.start_manual_centring(
-                HWR.beamline.config.click_centring_num_clicks
-            )
+            self._ho.start_manual_centring(click_centring_num_clicks())
 
         self._click_in_progress = False
         return {"clicksLeft": self.centring_clicks_left()}
@@ -505,7 +518,7 @@ class SampleViewAdapter(AdapterBase):
                 )
                 self._ho.cancel_centring()
                 self._click_in_progress = False
-            nb_clicks = HWR.beamline.config.click_centring_num_clicks
+            nb_clicks = click_centring_num_clicks()
             msg = f"Centring using {nb_clicks}-click centring"
             logging.getLogger("user_level_log").info(msg)
 
